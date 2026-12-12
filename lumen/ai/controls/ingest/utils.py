@@ -318,12 +318,13 @@ def read_geo_file(
     df = pd.DataFrame(geo_df)
     df["geometry"] = geo_df["geometry"].to_wkb()
 
-    cols = ", ".join(f'"{c}"' for c in df.columns if c != "geometry")
+    # REPLACE keeps the attribute columns without naming them, so features
+    # with no properties, or a property name containing a quote, stay valid.
     # A TEMP table is scoped to the creating connection, so it would be
     # invisible to the cursors DuckDBSource opens when querying.
     conversion = (
-        f"CREATE TABLE {alias} AS SELECT {cols}, "
-        f"ST_GeomFromWKB(geometry) as geometry FROM {alias}_temp"
+        f"CREATE TABLE {alias} AS SELECT * REPLACE "
+        f"(ST_GeomFromWKB(geometry) AS geometry) FROM {alias}_temp"
     )
 
     return FileReadResult(

@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -392,3 +393,23 @@ def test_add_table_reads_geojson_as_geospatial(upload_controls):
 
     assert upload_controls._add_table(source, buf, card) == 1
     assert "geometry" in source.get("shapes").columns
+
+
+@requires_geopandas
+@pytest.mark.parametrize("properties", [{}, None], ids=["empty", "null"])
+def test_add_table_reads_geojson_without_properties(upload_controls, properties):
+    """Features with empty or null properties (valid GeoJSON) upload as a
+    geometry-only table instead of emitting SQL with an empty column list."""
+    feature = {
+        "type": "Feature", "properties": properties,
+        "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]},
+    }
+    buf = io.BytesIO(json.dumps({"type": "FeatureCollection", "features": [feature]}).encode())
+    source = DuckDBSource(uri=":memory:", tables={})
+    card = UploadedFileRow(file_obj=buf, filename="shapes.geojson", alias="shapes")
+
+    assert upload_controls._add_table(source, buf, card) == 1
+    result = source.get("shapes")
+    assert list(result.columns) == ["geometry"]
+    assert result.geometry.iloc[0].equals(Polygon([(0, 0), (1, 0), (1, 1)]))
+    assert result.crs.to_epsg() == 4326

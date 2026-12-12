@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import inspect
 import io
+import json
 import logging
 import sqlite3
 import subprocess
@@ -1660,6 +1661,34 @@ def test_read_geojson_names_its_crs_on_the_column_type(tmp_path):
     table = source.get_tables()[0]
     types = dict((row[0], row[1]) for row in source._connection.execute(f'DESCRIBE "{table}"').fetchall())
     assert types['geometry'] == "GEOMETRY('EPSG:4326')"
+
+
+@pytest.mark.parametrize('properties, columns', [
+    ({}, ['geometry']),
+    (None, ['geometry']),
+    ({'name': 'a', 'my "col"': 1}, ['name', 'my "col"', 'geometry']),
+], ids=['empty', 'null', 'quoted-name'])
+def test_read_geojson_keeps_any_properties(tmp_path, properties, columns):
+    """GeoJSON whose features have no properties ({} or null, both valid), or
+    a property name with a quote, loads with its geometry and CRS intact."""
+    pytest.importorskip('geopandas')
+    from shapely.geometry import Point
+    path = tmp_path / 'places.geojson'
+    path.write_text(json.dumps({'type': 'FeatureCollection', 'features': [
+        {'type': 'Feature', 'properties': properties,
+         'geometry': {'type': 'Point', 'coordinates': [13.4, 52.5]}},
+    ]}))
+    source = read(str(path))
+    table = source.get_tables()[0]
+    described = source._connection.execute(f'DESCRIBE "{table}"').fetchall()
+    assert [row[0] for row in described] == columns
+    assert described[-1][1] == "GEOMETRY('EPSG:4326')"
+    xy = source.execute(f'SELECT ST_X(geometry) AS x, ST_Y(geometry) AS y FROM "{table}"')
+    assert (xy['x'].iloc[0], xy['y'].iloc[0]) == (13.4, 52.5)
+    result = source.get(table)
+    assert list(result.columns) == columns
+    assert result.geometry.iloc[0].equals(Point(13.4, 52.5))
+    assert result.crs.to_epsg() == 4326
 
 
 def test_read_duckdb_connection():
